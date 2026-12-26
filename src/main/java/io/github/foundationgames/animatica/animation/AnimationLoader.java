@@ -82,6 +82,21 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
         }
     }
 
+    // Packs often move an animation folder without updating "from". Only images beside the rule are
+    // considered: first one with the expected file name, then one named after the rule itself.
+    private static @Nullable Identifier findSource(ResourceManager manager, Identifier rule, Identifier source) {
+        if (manager.getResource(source).isPresent()) {
+            return source;
+        }
+        var folder = rule.getPath().substring(0, rule.getPath().lastIndexOf('/') + 1);
+        var sameName = rule.withPath(folder + source.getPath().substring(source.getPath().lastIndexOf('/') + 1));
+        if (sameName.getPath().endsWith(".png") && manager.getResource(sameName).isPresent()) {
+            return sameName;
+        }
+        var ruleName = rule.withPath(path -> path.substring(0, path.length() - ".properties".length()) + ".png");
+        return manager.getResource(ruleName).isPresent() ? ruleName : null;
+    }
+
     private void loadAnimations(ResourceManager manager) {
         var animations = new HashMap<Identifier, LinkedHashSet<AnimationMeta>>();
 
@@ -92,13 +107,29 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
                     ppt.load(resourceInputStream);
 
                     var anim = AnimationMeta.of(id, ppt);
+                    if (manager.getResource(anim.target()).isEmpty()) {
+                        Animatica.LOG.warn("[{}] {} animates {}, but no loaded pack or mod has that texture. Skipping it",
+                                resource.getPackId(), id, anim.target());
+                        return;
+                    }
+                    var source = findSource(manager, id, anim.source());
+                    if (source == null) {
+                        Animatica.LOG.warn("[{}] {} uses the image {}, which does not exist. Skipping it",
+                                resource.getPackId(), id, anim.source());
+                        return;
+                    }
+                    if (!source.equals(anim.source())) {
+                        Animatica.LOG.warn("[{}] {} uses the image {}, which does not exist. Using {} instead; the pack's \"from\" path should be corrected",
+                                resource.getPackId(), id, anim.source(), source);
+                        anim = anim.withSource(source);
+                    }
 
                     // Some packs mirror the same resolved rule under both MCPatcher and OptiFine.
                     // Keep its last draw position so overlapping regions retain their priority.
                     animations.computeIfAbsent(anim.target(), key -> new LinkedHashSet<>()).addLast(anim);
                 }
             } catch (IOException | PropertyParseException e) {
-                Animatica.LOG.error(e.getMessage());
+                Animatica.LOG.error("[{}] {}", resource.getPackId(), e.getMessage());
             }
         });
 

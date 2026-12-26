@@ -42,6 +42,11 @@ public record AnimationMeta(
         );
     }
 
+    public AnimationMeta withSource(Identifier source) {
+        return new AnimationMeta(source, target, targetX, targetY, width, height, defaultFrameDuration,
+                interpolate, interpolationDelay, frameMapping, frameDurations);
+    }
+
     public int getGreatestUsedFrame() {
         Set<Integer> frames = new HashSet<>(frameMapping.keySet());
         frames.addAll(frameDurations.keySet());
