@@ -12,7 +12,7 @@ import net.minecraft.util.Identifier;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
-import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -83,7 +83,7 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
     }
 
     private void loadAnimations(ResourceManager manager) {
-        var animations = new HashMap<Identifier, List<AnimationMeta>>();
+        var animations = new HashMap<Identifier, LinkedHashSet<AnimationMeta>>();
 
         findAllMCPAnimations(manager, (id, resource) -> {
             try {
@@ -93,9 +93,9 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
 
                     var anim = AnimationMeta.of(id, ppt);
 
-                    var targetId = anim.target();
-                    if (!animations.containsKey(targetId)) animations.put(targetId, new ArrayList<>());
-                    animations.get(targetId).add(anim);
+                    // Some packs mirror the same resolved rule under both MCPatcher and OptiFine.
+                    // Keep its last draw position so overlapping regions retain their priority.
+                    animations.computeIfAbsent(anim.target(), key -> new LinkedHashSet<>()).addLast(anim);
                 }
             } catch (IOException | PropertyParseException e) {
                 Animatica.LOG.error(e.getMessage());
@@ -103,7 +103,7 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
         });
 
         for (var targetId : animations.keySet()) {
-            AnimatedTexture.tryCreate(manager, targetId, animations.get(targetId))
+            AnimatedTexture.tryCreate(manager, targetId, List.copyOf(animations.get(targetId)))
                     .ifPresent(tex -> {
                         var animId = Identifier.of(targetId.getNamespace(), targetId.getPath() + "-anim");
                         this.animationIds.put(targetId, animId);
