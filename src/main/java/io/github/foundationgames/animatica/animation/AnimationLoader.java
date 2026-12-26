@@ -4,11 +4,11 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import io.github.foundationgames.animatica.Animatica;
 import io.github.foundationgames.animatica.util.Flags;
 import io.github.foundationgames.animatica.util.exception.PropertyParseException;
-import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.resource.Resource;
-import net.minecraft.resource.ResourceManager;
-import net.minecraft.util.Identifier;
+import net.minecraft.client.Minecraft;
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
@@ -21,25 +21,27 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.function.BiConsumer;
 
-public final class AnimationLoader implements SimpleSynchronousResourceReloadListener {
+public final class AnimationLoader implements ResourceManagerReloadListener {
     public static final String[] ANIM_PATHS = {
             "animatica/anim",
             "mcpatcher/anim",
             "optifine/anim"
     };
-    private static final Identifier ID = Animatica.id("animation_storage");
+    public static final Identifier ID = Animatica.id("animation_storage");
 
     public static final AnimationLoader INSTANCE = new AnimationLoader();
 
     private final Map<Identifier, Identifier> animationIds = new HashMap<>();
     private final Set<AnimatedTexture> animatedTextures = new HashSet<>();
 
+    private static final Map<Identifier, Identifier> MOVED_TEXTURES = loadMovedTextures();
+
     private AnimationLoader() {
     }
 
     private static void findAllMCPAnimations(ResourceManager manager, BiConsumer<Identifier, Resource> action) {
         for (var path : ANIM_PATHS) {
-            manager.findResources(path, p -> p.getPath().endsWith(".properties")).forEach(action);
+            manager.listResources(path, p -> p.getPath().endsWith(".properties")).forEach(action);
         }
     }
 
@@ -58,15 +60,10 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
     }
 
     @Override
-    public Identifier getFabricId() {
-        return ID;
-    }
-
-    @Override
-    public void reload(ResourceManager manager) {
-        var textureManager = MinecraftClient.getInstance().getTextureManager();
+    public void onResourceManagerReload(ResourceManager manager) {
+        var textureManager = Minecraft.getInstance().getTextureManager();
         // TextureManager owns the native images and GPU allocations after registration.
-        this.animationIds.values().forEach(textureManager::destroyTexture);
+        this.animationIds.values().forEach(textureManager::release);
         this.animatedTextures.clear();
         this.animationIds.clear();
 
@@ -80,6 +77,18 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
         } finally {
             Flags.ALLOW_INVALID_ID_CHARS = false;
         }
+    }
+
+    private static Map<Identifier, Identifier> loadMovedTextures() {
+        var moved = new HashMap<Identifier, Identifier>();
+        try (var in = AnimationLoader.class.getResourceAsStream("/assets/animatica/moved_textures.properties")) {
+            var properties = new Properties();
+            properties.load(in);
+            properties.forEach((from, to) -> moved.put(Identifier.parse((String) from), Identifier.parse((String) to)));
+        } catch (IOException e) {
+            Animatica.LOG.error("Could not read the list of moved textures", e);
+        }
+        return moved;
     }
 
     // Packs often move an animation folder without updating "from". Only images beside the rule are
@@ -102,25 +111,35 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
 
         findAllMCPAnimations(manager, (id, resource) -> {
             try {
-                try (var resourceInputStream = resource.getInputStream()) {
+                try (var resourceInputStream = resource.open()) {
                     var ppt = new Properties();
                     ppt.load(resourceInputStream);
 
                     var anim = AnimationMeta.of(id, ppt);
+                    var moved = MOVED_TEXTURES.get(anim.target());
+                    if (moved != null) {
+                        if (manager.getResource(anim.target()).isEmpty()) {
+                            // The rule animates a vanilla texture, which is the same image at its new path
+                            anim = anim.withTarget(moved);
+                        } else {
+                            Animatica.LOG.warn("[{}] {} animates {}, which this version of Minecraft no longer uses. The pack should move that texture and rule to {}",
+                                    resource.sourcePackId(), id, anim.target(), moved);
+                        }
+                    }
                     if (manager.getResource(anim.target()).isEmpty()) {
                         Animatica.LOG.warn("[{}] {} animates {}, but no loaded pack or mod has that texture. Skipping it",
-                                resource.getPackId(), id, anim.target());
+                                resource.sourcePackId(), id, anim.target());
                         return;
                     }
                     var source = findSource(manager, id, anim.source());
                     if (source == null) {
                         Animatica.LOG.warn("[{}] {} uses the image {}, which does not exist. Skipping it",
-                                resource.getPackId(), id, anim.source());
+                                resource.sourcePackId(), id, anim.source());
                         return;
                     }
                     if (!source.equals(anim.source())) {
                         Animatica.LOG.warn("[{}] {} uses the image {}, which does not exist. Using {} instead; the pack's \"from\" path should be corrected",
-                                resource.getPackId(), id, anim.source(), source);
+                                resource.sourcePackId(), id, anim.source(), source);
                         anim = anim.withSource(source);
                     }
 
@@ -129,17 +148,17 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
                     animations.computeIfAbsent(anim.target(), key -> new LinkedHashSet<>()).addLast(anim);
                 }
             } catch (IOException | PropertyParseException e) {
-                Animatica.LOG.error("[{}] {}", resource.getPackId(), e.getMessage());
+                Animatica.LOG.error("[{}] {}", resource.sourcePackId(), e.getMessage());
             }
         });
 
         for (var targetId : animations.keySet()) {
             AnimatedTexture.tryCreate(manager, targetId, List.copyOf(animations.get(targetId)))
                     .ifPresent(tex -> {
-                        var animId = Identifier.of(targetId.getNamespace(), targetId.getPath() + "-anim");
+                        var animId = Identifier.fromNamespaceAndPath(targetId.getNamespace(), targetId.getPath() + "-anim");
                         this.animationIds.put(targetId, animId);
                         this.animatedTextures.add(tex);
-                        MinecraftClient.getInstance().getTextureManager().registerTexture(animId, tex);
+                        Minecraft.getInstance().getTextureManager().register(animId, tex);
                     });
         }
     }
