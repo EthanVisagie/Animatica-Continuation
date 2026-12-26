@@ -13,6 +13,9 @@ public enum Utilities {;
             }
         } else if (path.getPath().startsWith("~/")) {
             return Identifier.of(path.getNamespace(), path.getPath().replaceFirst("~/", "optifine/"));
+        } else if (path.getPath().startsWith("assets/minecraft/")) {
+            // OptiFine accepts the path as it appears inside the resource pack
+            return Identifier.of("minecraft", path.getPath().substring("assets/minecraft/".length()));
         }
         return path;
     }

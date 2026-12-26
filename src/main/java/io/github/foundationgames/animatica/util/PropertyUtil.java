@@ -1,6 +1,7 @@
 package io.github.foundationgames.animatica.util;
 
 import com.google.common.collect.ImmutableMap;
+import io.github.foundationgames.animatica.Animatica;
 import io.github.foundationgames.animatica.util.exception.InvalidPropertyException;
 import io.github.foundationgames.animatica.util.exception.MissingPropertyException;
 import io.github.foundationgames.animatica.util.exception.PropertyParseException;
@@ -15,7 +16,8 @@ public enum PropertyUtil {;
         if (p == null) {
             throw new MissingPropertyException(file, key);
         }
-        return p;
+        // Properties keeps trailing spaces, which OptiFine ignores.
+        return p.trim();
     }
 
     public static Properties getSubProperties(Properties properties, String key) {
@@ -40,16 +42,18 @@ public enum PropertyUtil {;
         return r;
     }
 
-    public static int getIntOr(Identifier file, Properties properties, String key, int defaultVal) throws PropertyParseException {
+    public static int getIntOr(Identifier file, Properties properties, String key, int defaultVal) {
         var p = properties.getProperty(key);
         if (p == null) {
             return defaultVal;
         }
         int r;
         try {
-            r = Integer.parseInt(p);
+            r = Integer.parseInt(p.trim());
         } catch (NumberFormatException ignored) {
-            throw new InvalidPropertyException(file, key, "integer");
+            // OptiFine keeps the animation and uses the default, e.g. for "duration=1.8"
+            Animatica.LOG.warn("Property '{}' in file '{}' is not a whole number ('{}'), using {}", key, file, p.trim(), defaultVal);
+            return defaultVal;
         }
         return r;
     }
@@ -59,8 +63,9 @@ public enum PropertyUtil {;
         if (p == null) {
             return defaultVal;
         }
-        if ("false".equals(p) || "true".equals(p)) {
-            return "true".equals(p);
+        p = p.trim();
+        if ("false".equalsIgnoreCase(p) || "true".equalsIgnoreCase(p)) {
+            return "true".equalsIgnoreCase(p);
         }
         throw new InvalidPropertyException(file, key, "boolean (false/true)");
     }
@@ -69,7 +74,7 @@ public enum PropertyUtil {;
         var builder = ImmutableMap.<Integer, Integer>builder();
         for (String k : in.stringPropertyNames()) {
             try {
-                builder.put(Integer.parseInt(k), Integer.parseInt(in.getProperty(k)));
+                builder.put(Integer.parseInt(k), Integer.parseInt(in.getProperty(k).trim()));
             } catch (NumberFormatException ignored) {}
         }
         return builder.build();
