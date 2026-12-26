@@ -184,23 +184,32 @@ public class AnimatedTexture extends NativeImageBackedTexture {
                 int fMap = frame[0];
                 int fDuration = frame[1];
 
+                // Every tick must belong to a phase, including after the cycle wraps.
+                if (fDuration <= 0 || fDuration > Integer.MAX_VALUE - duration) {
+                    sourceTexture.close();
+                    throw new IOException("Invalid frame duration or cycle length at frame " + i + ": " + fDuration);
+                }
+                duration += fDuration;
+
                 int v = getVForFrame(fMap, textureFrameCount);
                 int nextV = getVForFrame(frames.get(Math.floorMod(i + 1, frames.size()))[0], textureFrameCount);
 
-                if (meta.interpolate()) {
-                    if (meta.interpolationDelay() > 0) {
-                        // Adds a static version of the current phase as a "delay" before the next interpolated phase (if specified in animation)
-                        phases.add(new Phase(meta.interpolationDelay(), v));
-                        duration += meta.interpolationDelay();
-                    }
-
-                    // Add interpolated animation phase
-                    final int interpolatedDuration = fDuration - meta.interpolationDelay();
-                    phases.add(new InterpolatedPhase(interpolatedDuration, v, nextV, (phaseFrame) -> ((float) phaseFrame / interpolatedDuration)));
-                    duration += interpolatedDuration;
-                } else {
+                if (!meta.interpolate()) {
                     phases.add(new Phase(fDuration, v));
-                    duration += fDuration;
+                    continue;
+                }
+
+                int delay = meta.interpolationDelay();
+                if (delay < 0) {
+                    sourceTexture.close();
+                    throw new IOException("Negative interpolation delay: " + delay);
+                }
+                if (delay > 0) {
+                    phases.add(new Phase(Math.min(delay, fDuration), v));
+                }
+                if (delay < fDuration) {
+                    int blendTicks = fDuration - delay;
+                    phases.add(new InterpolatedPhase(blendTicks, v, nextV, tick -> (float) tick / blendTicks));
                 }
             }
 
