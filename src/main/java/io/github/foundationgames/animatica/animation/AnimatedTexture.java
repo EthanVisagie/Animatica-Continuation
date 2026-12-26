@@ -21,7 +21,11 @@ public class AnimatedTexture extends NativeImageBackedTexture {
 
     public static Optional<AnimatedTexture> tryCreate(ResourceManager resources, Identifier targetTexId, List<AnimationMeta> anims) {
         try (var targetTexResource = resources.getResourceOrThrow(targetTexId).getInputStream()) {
-            return Optional.of(new AnimatedTexture(resources, anims, NativeImage.read(targetTexResource)));
+            var texture = new AnimatedTexture(resources, anims, NativeImage.read(targetTexResource));
+            if (texture.anims.length > 0) {
+                return Optional.of(texture);
+            }
+            texture.close();
         } catch (IOException e) { Animatica.LOG.error(e); }
 
         return Optional.empty();
@@ -30,11 +34,28 @@ public class AnimatedTexture extends NativeImageBackedTexture {
     public AnimatedTexture(ResourceManager resources, List<AnimationMeta> metas, NativeImage image) throws IOException {
         super(() -> "animatica animated texture", new NativeImage(image.getFormat(), image.getWidth(), image.getHeight(), true));
 
-        this.anims = new Animation[metas.size()];
-        for (int i = 0; i < metas.size(); i++) {
-            this.anims[i] = new Animation(metas.get(i), resources);
-        }
         this.original = image;
+        var valid = new ArrayList<Animation>();
+        for (var meta : metas) {
+            // A higher priority pack can replace the target without replacing its animations.
+            if (meta.width() <= 0 || meta.height() <= 0 || meta.targetX() < 0 || meta.targetY() < 0
+                    || meta.targetX() > image.getWidth() - meta.width()
+                    || meta.targetY() > image.getHeight() - meta.height()) {
+                Animatica.LOG.warn("Skipping animation {} -> {}: region ({}, {}) {}x{} outside {}x{} target",
+                        meta.source(), meta.target(), meta.targetX(), meta.targetY(), meta.width(), meta.height(),
+                        image.getWidth(), image.getHeight());
+                continue;
+            }
+            try {
+                valid.add(new Animation(meta, resources));
+            } catch (IOException e) {
+                Animatica.LOG.warn("Skipping animation {} -> {}: {}", meta.source(), meta.target(), e.getMessage());
+            }
+        }
+        this.anims = valid.toArray(Animation[]::new);
+        if (this.anims.length == 0) {
+            return;
+        }
 
         updateAndDraw(this.getImage(), true);
         this.upload();
@@ -132,10 +153,16 @@ public class AnimatedTexture extends NativeImageBackedTexture {
                 this.sourceTexture = NativeImage.read(source);
             }
 
+            if (width > sourceTexture.getWidth() || height > sourceTexture.getHeight()) {
+                String dimensions = sourceTexture.getWidth() + "x" + sourceTexture.getHeight();
+                sourceTexture.close();
+                throw new IOException("Frame " + width + "x" + height + " exceeds source " + dimensions);
+            }
+
             var phases = ImmutableList.<Phase>builder();
             int duration = 0;
 
-            final int textureFrameCount = (int)Math.floor((float) sourceTexture.getHeight() / meta.height());
+            final int textureFrameCount = sourceTexture.getHeight() / height;
             final int animFrameCount = Math.max(textureFrameCount, meta.getGreatestUsedFrame() + 1);
 
             // The int array stored for each frame must contain the frame mapping and duration
@@ -234,7 +261,7 @@ public class AnimatedTexture extends NativeImageBackedTexture {
         }
 
         private int getVForFrame(int frame, int textureFrameCount) {
-            return MathHelper.clamp(frame * this.height, 0, (textureFrameCount - 1) * this.height);
+            return MathHelper.clamp(frame, 0, textureFrameCount - 1) * this.height;
         }
     }
 
