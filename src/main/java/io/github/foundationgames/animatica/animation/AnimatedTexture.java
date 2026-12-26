@@ -172,10 +172,9 @@ public class AnimatedTexture extends NativeImageBackedTexture {
                     continue;
                 }
 
-                frames.add(new int[] {
-                        meta.frameMapping().getOrDefault(f, f),
-                        meta.frameDurations().getOrDefault(f, meta.defaultFrameDuration())
-                });
+                // OptiFine shows every frame for at least one tick, and packs use "duration=0" for static overrides
+                int ticks = Math.max(1, meta.frameDurations().getOrDefault(f, meta.defaultFrameDuration()));
+                frames.add(new int[] {meta.frameMapping().getOrDefault(f, f), ticks});
             }
 
             for (int i = 0; i < frames.size(); i++) {
@@ -185,9 +184,9 @@ public class AnimatedTexture extends NativeImageBackedTexture {
                 int fDuration = frame[1];
 
                 // Every tick must belong to a phase, including after the cycle wraps.
-                if (fDuration <= 0 || fDuration > Integer.MAX_VALUE - duration) {
+                if (fDuration > Integer.MAX_VALUE - duration) {
                     sourceTexture.close();
-                    throw new IOException("Invalid frame duration or cycle length at frame " + i + ": " + fDuration);
+                    throw new IOException("Cycle too long at frame " + i + ": " + fDuration);
                 }
                 duration += fDuration;
 
