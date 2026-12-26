@@ -9,8 +9,9 @@
     "FoundationGames"
   ],
   "contact": {
-    "homepage": "https://github.com/FoundationGames/Animatica",
-    "sources": "https://github.com/FoundationGames/Animatica"
+    "homepage": "https://modrinth.com/mod/animatica-continuation",
+    "issues": "https://github.com/EthanVisagie/Animatica-Continuation/issues",
+    "sources": "https://github.com/EthanVisagie/Animatica-Continuation"
   },
 
   "license": "LGPLv3",
