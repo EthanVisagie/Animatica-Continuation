@@ -64,6 +64,9 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
 
     @Override
     public void reload(ResourceManager manager) {
+        var textureManager = MinecraftClient.getInstance().getTextureManager();
+        // TextureManager owns the native images and GPU allocations after registration.
+        this.animationIds.values().forEach(textureManager::destroyTexture);
         this.animatedTextures.clear();
         this.animationIds.clear();
 
@@ -72,7 +75,14 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
         }
 
         Flags.ALLOW_INVALID_ID_CHARS = true;
+        try {
+            loadAnimations(manager);
+        } finally {
+            Flags.ALLOW_INVALID_ID_CHARS = false;
+        }
+    }
 
+    private void loadAnimations(ResourceManager manager) {
         var animations = new HashMap<Identifier, List<AnimationMeta>>();
 
         findAllMCPAnimations(manager, (id, resource) -> {
@@ -101,7 +111,5 @@ public final class AnimationLoader implements SimpleSynchronousResourceReloadLis
                         MinecraftClient.getInstance().getTextureManager().registerTexture(animId, tex);
                     });
         }
-
-        Flags.ALLOW_INVALID_ID_CHARS = false;
     }
 }
